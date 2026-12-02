@@ -149,7 +149,7 @@ wwpdb.apps.val_rel==1.0.3
 wwpdb.apps.val_ws_server==0.9
 wwpdb.apps.validation==2.53
 wwpdb.apps.wf_engine==0.21
-wwpdb.apps.workmanager==0.28.1
+wwpdb.apps.workmanager==0.28.3
 wwpdb.io==1.4.1
 wwpdb.utils.align==0.13
 wwpdb.utils.cc-dict-util==1.0.1

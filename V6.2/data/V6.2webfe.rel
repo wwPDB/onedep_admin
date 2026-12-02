@@ -15,4 +15,4 @@ webapps/htdocs/seqmodule==1.10.1
 webapps/htdocs/status_update_tasks_v2==1.10
 webapps/htdocs/testfixture==1.0
 webapps/htdocs/validation_tasks_v2==1.19.7
-webapps/htdocs/wfm==1.21
+webapps/htdocs/wfm==1.22

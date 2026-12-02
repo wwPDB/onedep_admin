@@ -103,6 +103,11 @@ class DbSchemaManager(object):
             ['V5.43 status pdbID', 'STATUS', 'pdbID', '_colwidth',
              # colname, command to alter, expected width
              [['pdb_id', "MODIFY COLUMN `pdb_id` VARCHAR(12) NULL", 12]]],
+            ['V6.3 tracking message types', 'STATUS', 'remind_message_track', '_typedatetime',
+             [['last_reminder_sent_date', 'MODIFY COLUMN last_reminder_sent_date DATETIME DEFAULT NULL'],
+              ['last_validation_sent_date', 'MODIFY COLUMN last_validation_sent_date DATETIME DEFAULT NULL'],
+              ['last_message_sent_date', 'MODIFY COLUMN last_message_sent_date DATETIME DEFAULT NULL'],
+              ['last_message_received_date', 'MODIFY COLUMN last_message_received_date DATETIME DEFAULT NULL']]],
         ]
 
         self.__tableexists = [
@@ -684,6 +689,19 @@ class DbSchemaManager(object):
 
         return ret
 
+    def _typedatetime(self, dbconn, table, colname):
+        """Returns True if colname is type datetime"""
+        myq = MyDbQuery(dbcon=dbconn)
+        query = "select DATA_TYPE from information_schema.columns where table_schema=Database() and table_name='{}' and column_name='{}'".format(table,colname);
+        rows = myq.selectRows(queryString=query)
+        if len(rows) == 0:
+            print("ERROR  {}.{} does not exist!!!!!!!".format(table,colname))
+            return False
+
+        dtype = rows[0][0]
+        if dtype != "datetime":
+            return True
+        return False
 
 def main():
     parser = argparse.ArgumentParser()

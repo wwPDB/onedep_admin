@@ -156,7 +156,7 @@ wwpdb.utils.cc-dict-util==1.0.1
 wwpdb.utils.config==1.0.3
 wwpdb.utils.db==1.0.1
 wwpdb.utils.detach==0.6.0
-wwpdb.utils.dp==0.66.1
+wwpdb.utils.dp==0.66.2
 wwpdb.utils.emdb==1.20
 wwpdb.utils.letters==0.20.3
 wwpdb.utils.markdown-wrapper==1.0.2

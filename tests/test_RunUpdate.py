@@ -380,7 +380,7 @@ class BuildToolsTestBase(unittest.TestCase):
         manager._UpdateManager__cparser.has_option.side_effect = lambda section, name: options.get(name) is not None
         manager._UpdateManager__cparser.get.side_effect = lambda section, name: options[name]
         manager.get_variable = lambda name, environment=None: values.get(name)
-        manager.bundleatpin = MagicMock(return_value=False)
+        manager.checktoolvers = MagicMock()
         return manager
 
     def commands(self, manager):
@@ -474,12 +474,11 @@ class UpdateManagerBuildToolsTest(BuildToolsTestBase):
         self.assertIn("--bind '/with space' ", self.commands(manager)[0])
 
 
-class UpdateManagerBuildSkipTest(BuildToolsTestBase):
-    """Tests for leaving out the packages whose bundle is already at its pin
+class UpdateManagerBuildPackagesTest(BuildToolsTestBase):
+    """Tests for which packages the container build builds
     """
 
-    PINS = dict(annotver='2026-08-30:13-25', cctoolsver='2026-08-31:20-58', mapfixver='2024-08-07:07-14',
-                phenixver='2.2-6143')
+    PINS = dict(annotver='2026-08-30:13-25', cctoolsver='2026-08-31:20-58', mapfixver='2024-08-07:07-14')
 
     def build(self, manager, **kwargs):
         stdout = io.StringIO()
@@ -490,99 +489,65 @@ class UpdateManagerBuildSkipTest(BuildToolsTestBase):
     def packages(self, manager):
         return self.commands(manager)[0].split(' v-6000 ')[1].split()
 
-    def test_packages_at_their_pin_are_left_out(self):
+    def test_every_package_of_the_release_is_built_in_release_order(self):
+        manager = self.manager(buildupdates='annotation_pack other_pack mapfix', **self.PINS)
+        self.build(manager)
+        self.assertEqual(self.packages(manager), ['annotation_pack', 'other_pack', 'mapfix'])
+
+    def test_build_only_builds_the_named_packages_in_release_order(self):
         manager = self.manager(buildupdates='annotation_pack chem_comp_pack mapfix', **self.PINS)
-        manager.bundleatpin.side_effect = lambda option: option in ('annotver', 'cctoolsver')
-        output = self.build(manager)
-        self.assertEqual(self.packages(manager), ['mapfix'])
-        self.assertIn('skipping pkg_build_annotation_pack', output)
-        self.assertIn('skipping pkg_build_chem_comp_pack', output)
-        self.assertNotIn('skipping pkg_build_mapfix', output)
+        self.build(manager, build_only=['mapfix', 'annotation_pack'])
+        self.assertEqual(self.packages(manager), ['annotation_pack', 'mapfix'])
 
-    def test_nothing_is_run_when_every_package_is_at_its_pin(self):
-        manager = self.manager(buildupdates='annotation_pack chem_comp_pack', **self.PINS)
-        manager.bundleatpin.return_value = True
-        output = self.build(manager)
+    def test_build_only_is_not_a_filter_on_a_release_without_buildupdates(self):
+        manager = self.manager(buildupdates='')
+        self.build(manager, build_only=['mapfix'])
         self.assertEqual(self.commands(manager), [])
-        self.assertIn('nothing to build', output)
-
-    def test_force_build_builds_every_package_without_looking_at_the_bundles(self):
-        manager = self.manager(buildupdates='annotation_pack chem_comp_pack', **self.PINS)
-        manager.bundleatpin.return_value = True
-        self.build(manager, force_build=True)
-        self.assertEqual(self.packages(manager), ['annotation_pack', 'chem_comp_pack'])
-        manager.bundleatpin.assert_not_called()
-
-    def test_each_package_is_judged_by_the_pin_the_release_gives_its_bundle(self):
-        manager = self.manager(buildupdates='annotation_pack chem_comp_pack sf_valid mapfix findgeo metalcoord phenix_22',
-                               annotver='a', cctoolsver='c', sfvalidver='s', mapfixver='m', findgeover='f',
-                               metalcoordvers='mc', phenixver='p')
-        self.build(manager)
-        self.assertEqual([call[0][0] for call in manager.bundleatpin.call_args_list],
-                         ['annotver', 'cctoolsver', 'sfvalidver', 'mapfixver', 'findgeover', 'metalcoordvers', 'phenixver'])
-
-    def test_a_package_the_check_does_not_know_is_built(self):
-        manager = self.manager(buildupdates='annotation_pack other_pack', **self.PINS)
-        manager.bundleatpin.return_value = True
-        self.build(manager)
-        self.assertEqual(self.packages(manager), ['other_pack'])
-
-    def test_a_package_without_a_pin_in_the_release_is_built(self):
-        manager = self.manager(buildupdates='annotation_pack mapfix', annotver='a')
-        manager.bundleatpin.return_value = True
-        self.build(manager)
-        self.assertEqual(self.packages(manager), ['mapfix'])
 
 
-class UpdateManagerBundleAtPinTest(unittest.TestCase):
-    """Tests for judging one bundle by the stock tool version check, run for its single pin
+class UpdateManagerBuildPreflightTest(BuildToolsTestBase):
+    """Tests for showing the pinned tool versions before the container build
     """
 
-    def manager(self, prints=None, raises=None):
-        manager = UpdateManager.__new__(UpdateManager)
-        manager._UpdateManager__noop = False
-        manager._UpdateManager__cparser = MagicMock()
-        manager._UpdateManager__cparser.get.return_value = '2026-08-30:13-25 100%'
-        self.seen = []
+    def build(self, manager):
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            self.build_in_container(manager)
+        return stdout.getvalue()
+
+    def test_the_pinned_versions_are_checked_and_shown_before_anything_is_built(self):
+        manager = self.manager()
+        seen = []
 
         def checktoolvers():
-            if raises:
-                raise raises
-            if prints:
-                print(prints)
+            seen.append(manager._UpdateManager__exec.called)
+            print('***ERROR: Version mismatch a != b in /x')
 
-        def single(config_file, noop):
-            with open(config_file) as fin:
-                self.seen.append(fin.read())
-            instance = MagicMock()
-            instance.checktoolvers = checktoolvers
-            return instance
+        manager.checktoolvers = checktoolvers
+        output = self.build(manager)
+        self.assertEqual(seen, [False])
+        self.assertIn('Version mismatch a != b in /x', output)
+        self.assertEqual(manager._UpdateManager__exec.call_count, 1)
 
-        self.single = single
-        return manager
+    def test_the_check_is_read_only_so_it_also_runs_under_noop(self):
+        manager = self.manager()
+        manager._UpdateManager__noop = True
+        manager.checktoolvers = MagicMock()
+        self.build(manager)
+        manager.checktoolvers.assert_called_once_with()
 
-    def at_pin(self, manager):
-        stdout = io.StringIO()
-        with patch('scripts.RunUpdate.UpdateManager', side_effect=self.single), contextlib.redirect_stdout(stdout):
-            result = manager.bundleatpin('annotver')
-        self.assertEqual(stdout.getvalue(), '')
-        return result
+    def test_a_check_that_cannot_run_does_not_stop_the_build(self):
+        manager = self.manager()
+        manager.checktoolvers = MagicMock(side_effect=KeyError('Version'))
+        output = self.build(manager)
+        self.assertIn('could not check the pinned tool versions', output)
+        self.assertEqual(manager._UpdateManager__exec.call_count, 1)
 
-    def test_a_check_that_prints_nothing_means_the_bundle_is_at_its_pin(self):
-        self.assertTrue(self.at_pin(self.manager()))
-
-    def test_the_check_is_run_for_that_one_pin_only(self):
-        self.at_pin(self.manager())
-        self.assertEqual(self.seen, ['[DEFAULT]\nannotver = 2026-08-30:13-25 100%%\n'])
-
-    def test_a_version_mismatch_means_the_bundle_is_not_at_its_pin(self):
-        self.assertFalse(self.at_pin(self.manager(prints='***ERROR: Version mismatch a != b in /x')))
-
-    def test_a_missing_bundle_means_the_bundle_is_not_at_its_pin(self):
-        self.assertFalse(self.at_pin(self.manager(prints='WARNING: Tool out of date. /x not found')))
-
-    def test_a_check_that_cannot_run_means_the_bundle_is_not_at_its_pin(self):
-        self.assertFalse(self.at_pin(self.manager(raises=KeyError('Version'))))
+    def test_nothing_is_checked_when_there_is_nothing_to_build(self):
+        manager = self.manager(buildupdates='')
+        manager.checktoolvers = MagicMock()
+        self.build(manager)
+        manager.checktoolvers.assert_not_called()
 
 
 class UpdateManagerCheckBuildContainerTest(BuildToolsTestBase):
@@ -666,6 +631,15 @@ class UpdateManagerCheckBuildContainerTest(BuildToolsTestBase):
         os.remove(self.env_sh)
         self.stops_without_running_the_container(self.manager(site=self.site))
 
+    def test_stops_when_a_package_to_build_is_not_in_the_release(self):
+        manager = self.manager(site=self.site, buildupdates='annotation_pack mapfix')
+        self.stops_without_running_the_container(manager, build_only=['mapfix', 'findgeo'])
+
+    def test_accepts_packages_to_build_that_are_in_the_release(self):
+        manager = self.manager(site=self.site, buildupdates='annotation_pack mapfix')
+        self.check(manager, build_only=['mapfix'])
+        self.assertEqual(manager._UpdateManager__exec.call_count, 1)
+
 
 class MainBuildContainerOptionsTest(unittest.TestCase):
     """Tests for the container options of the command line
@@ -682,11 +656,11 @@ class MainBuildContainerOptionsTest(unittest.TestCase):
     def test_the_container_and_binds_are_passed_to_buildtools(self):
         manager = self.run_main('--build-tools', '--build-version', 'v-6000', '--build-container', '/images/b.sif',
                                 '--build-bind', '/a', '--build-bind', '/b')
-        manager.buildtools.assert_called_once_with('v-6000', '/images/b.sif', ['/a', '/b'], False)
+        manager.buildtools.assert_called_once_with('v-6000', '/images/b.sif', ['/a', '/b'], None)
 
     def test_buildtools_is_called_without_a_container_by_default(self):
         manager = self.run_main('--build-tools')
-        manager.buildtools.assert_called_once_with('v-5200', None, None, False)
+        manager.buildtools.assert_called_once_with('v-5200', None, None, None)
 
     def test_a_container_without_build_tools_is_an_error(self):
         with self.assertRaises(SystemExit) as raised:
@@ -696,7 +670,7 @@ class MainBuildContainerOptionsTest(unittest.TestCase):
     def test_the_container_is_checked_before_anything_is_updated(self):
         manager = self.run_main('--build-tools', '--build-version', 'v-6000', '--build-container', '/images/b.sif',
                                 '--build-bind', '/a')
-        manager.checkbuildcontainer.assert_called_once_with('v-6000', '/images/b.sif', ['/a'])
+        manager.checkbuildcontainer.assert_called_once_with('v-6000', '/images/b.sif', ['/a'], None)
         names = [call[0] for call in manager.method_calls]
         self.assertEqual(names[0], 'checkbuildcontainer')
         self.assertLess(names.index('checkbuildcontainer'), names.index('updateresources'))
@@ -705,13 +679,19 @@ class MainBuildContainerOptionsTest(unittest.TestCase):
         manager = self.run_main('--build-tools')
         manager.checkbuildcontainer.assert_not_called()
 
-    def test_force_build_is_passed_to_buildtools(self):
-        manager = self.run_main('--build-tools', '--build-container', '/images/b.sif', '--force-build')
-        manager.buildtools.assert_called_once_with('v-5200', '/images/b.sif', None, True)
+    def test_build_only_is_passed_to_the_check_and_to_buildtools(self):
+        manager = self.run_main('--build-tools', '--build-container', '/images/b.sif', '--build-only', 'mapfix', 'sf_valid')
+        manager.checkbuildcontainer.assert_called_once_with('v-5200', '/images/b.sif', None, ['mapfix', 'sf_valid'])
+        manager.buildtools.assert_called_once_with('v-5200', '/images/b.sif', None, ['mapfix', 'sf_valid'])
 
-    def test_force_build_without_a_container_is_an_error(self):
+    def test_build_only_without_a_container_is_an_error(self):
         with self.assertRaises(SystemExit) as raised:
-            self.run_main('--build-tools', '--force-build')
+            self.run_main('--build-tools', '--build-only', 'mapfix')
+        self.assertEqual(raised.exception.code, 2)
+
+    def test_there_is_no_force_build_option(self):
+        with self.assertRaises(SystemExit) as raised:
+            self.run_main('--build-tools', '--build-container', '/images/b.sif', '--force-build')
         self.assertEqual(raised.exception.code, 2)
 
     def test_a_bind_without_a_container_is_an_error(self):

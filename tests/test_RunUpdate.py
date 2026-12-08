@@ -133,16 +133,13 @@ class UpdateManagerPinsAndMigrationsTest(unittest.TestCase):
         self.assertEqual(raised.exception.code, 1)
         self.assertEqual(len(self.commands(manager)), 2)
 
-    def test_updatedjango_shows_the_plan_before_and_after_migrating(self):
+    def test_updatedjango_shows_the_plan_before_and_after_migrating_with_the_deposit_manage_command(self):
         manager = self.manager([0, 0, 0])
         manager.updatedjango()
-        commands = self.commands(manager)
-        self.assertEqual(len(commands), 3)
-        self.assertIn('django migrate --plan', commands[0])
-        self.assertIn('django migrate --noinput', commands[1])
-        self.assertIn('django migrate --plan', commands[2])
-        for command in commands:
-            self.assertIn('DJANGO_SETTINGS_MODULE=', command)
+        self.assertEqual(self.commands(manager),
+                         ['python -m wwpdb.apps.deposit.manage migrate --plan',
+                          'python -m wwpdb.apps.deposit.manage migrate --noinput',
+                          'python -m wwpdb.apps.deposit.manage migrate --plan'])
 
     def test_updatedjango_stops_when_the_migration_fails(self):
         manager = self.manager([0, 1, 0])

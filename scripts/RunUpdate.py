@@ -11,9 +11,7 @@ try:
 except ImportError:
     from urlparse import urlparse
 import argparse
-import contextlib
 import fnmatch
-import io
 import json
 import os
 import os.path
@@ -22,7 +20,6 @@ import shutil
 import subprocess
 import sys
 import sysconfig
-import tempfile
 import warnings
 import importlib.metadata
 from enum import Enum, Flag, auto
@@ -30,18 +27,6 @@ import xml.etree.ElementTree as ET
 
 from wwpdb.utils.config.ConfigInfo import ConfigInfo
 from wwpdb.utils.config.ConfigInfoApp import ConfigInfoAppCommon, ConfigInfoAppValidation
-
-
-# The release option that pins the bundle a pkg_build_ function produces, as checktoolvers reads it
-BUNDLE_PIN_OPTIONS = {'annotation_pack': 'annotver', 'chem_comp_pack': 'cctoolsver', 'sf_valid': 'sfvalidver',
-                      'mapfix': 'mapfixver', 'findgeo': 'findgeover', 'metalcoord': 'metalcoordvers'}
-
-
-def bundle_pin_option(package):
-    """Returns the name of the release option that pins the bundle of a pkg_build_ function, or None"""
-    if package.startswith('phenix'):
-        return 'phenixver'
-    return BUNDLE_PIN_OPTIONS.get(package)
 
 
 def release_pins(reqfile, skipped=None):
@@ -508,9 +493,9 @@ class UpdateManager(object):
         return vstr
 
 
-    def buildtools(self, build_version='v-5200', build_container=None, build_bind=None, force_build=False):
+    def buildtools(self, build_version='v-5200', build_container=None, build_bind=None, build_only=None):
         if build_container:
-            self.buildtoolsincontainer(build_version, build_container, build_bind, force_build)
+            self.buildtoolsincontainer(build_version, build_container, build_bind, build_only)
             return
 
         curdir = os.path.dirname(__file__)
@@ -523,32 +508,30 @@ class UpdateManager(object):
             print("ERROR: buildtools failed")
         pass
 
-    def buildtoolsincontainer(self, build_version, build_container, build_bind=None, force_build=False):
+    def buildtoolsincontainer(self, build_version, build_container, build_bind=None, build_only=None):
         """Builds the release's tools with the onedep-build functions inside the Rocky 8 build container
 
-        A package whose bundle is already at its pin is left out unless force_build is set: the tools tree is shared,
-        and a release's buildupdates can list packages built for an earlier release or not buildable in place.
+        Builds every package the release lists in buildupdates, or only those in build_only, in the order of the release.
+        The tools tree can be shared with other deployments: the pinned tool versions are shown first, so that
+        build_only can leave out what is already built.
         """
         command, site = self.containercommand(build_container, build_bind)
 
         if not self.__cparser.has_option('DEFAULT', 'buildupdates'):
             return
         packages = self.__cparser.get('DEFAULT', 'buildupdates').split()
+        if build_only:
+            packages = [package for package in packages if package in build_only]
         if not packages:
             return
-        if not force_build:
-            todo = []
-            for package in packages:
-                option = bundle_pin_option(package)
-                if option and self.__cparser.has_option('DEFAULT', option) and self.bundleatpin(option):
-                    print('skipping pkg_build_{}: its bundle is already at its pin ({}); --force-build builds it'.format(
-                        package, option))
-                else:
-                    todo.append(package)
-            packages = todo
-        if not packages:
-            print('nothing to build: every package is already at its pin')
-            return
+
+        print('Pinned tool versions before the build; a mismatch is expected for a package that is about to be built:')
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                self.checktoolvers()
+        except Exception as err:
+            print('could not check the pinned tool versions: {!r}'.format(err))
 
         command.extend([os.path.join(site['TOP_WWPDB_SITE_CONFIG_DIR'], 'init', 'env.sh'),
                         site['WWPDB_SITE_ID'], site['WWPDB_SITE_LOC'], site['WWPDB_ONEDEP_BUILD'],
@@ -586,7 +569,7 @@ class UpdateManager(object):
                         'bash', '--noprofile', '--norc', os.path.join(curdir, 'BuildToolsInContainer.sh')])
         return command, site
 
-    def checkbuildcontainer(self, build_version, build_container, build_bind=None):
+    def checkbuildcontainer(self, build_version, build_container, build_bind=None, build_only=None):
         """Stops before anything is updated if the build container cannot build: the build runs last"""
         command, site = self.containercommand(build_container, build_bind)
         problems = []
@@ -596,6 +579,9 @@ class UpdateManager(object):
                         for path in build_bind or [] if not os.path.isdir(path))
         if not os.path.isdir(site['WWPDB_ONEDEP_BUILD']):
             problems.append('WWPDB_ONEDEP_BUILD is not a directory: {}'.format(site['WWPDB_ONEDEP_BUILD']))
+        listed = self.__cparser.get('DEFAULT', 'buildupdates').split() if self.__cparser.has_option('DEFAULT', 'buildupdates') else []
+        problems.extend('--build-only names {}, which is not in the release\'s buildupdates ({})'.format(
+            package, ' '.join(listed)) for package in build_only or [] if package not in listed)
         env_script = os.path.join(site['TOP_WWPDB_SITE_CONFIG_DIR'], 'init', 'env.sh')
         if not os.path.isfile(env_script):
             problems.append('the site environment script is not a file: {}'.format(env_script))
@@ -609,23 +595,6 @@ class UpdateManager(object):
         if self.__exec(' '.join(shlex.quote(part) for part in command), overridenoop=True):
             print('ERROR: the build container check failed')
             sys.exit(1)
-
-    def bundleatpin(self, option):
-        """Tells if checktoolvers, run for this one pin of the release, finds the installed bundle at it"""
-        pin = self.__cparser.get('DEFAULT', option)
-        output = io.StringIO()
-        with tempfile.TemporaryDirectory() as tmp:
-            single = os.path.join(tmp, 'pin.conf')
-            with open(single, 'w') as fout:
-                fout.write('[DEFAULT]\n{} = {}\n'.format(option, pin.replace('%', '%%')))
-            try:
-                with warnings.catch_warnings(), contextlib.redirect_stdout(output):
-                    warnings.simplefilter("ignore")
-                    UpdateManager(single, self.__noop).checktoolvers()
-            except Exception:
-                # A check that cannot run proves nothing about the bundle
-                return False
-        return 'Version mismatch' not in output.getvalue() and 'Tool out of date' not in output.getvalue()
 
     def checkoelicense(self):
         try:
@@ -718,8 +687,9 @@ def main():
     parser.add_argument("--build-container", default=None, metavar='PATH',
                         help='Build the tools with the onedep-build functions inside this Rocky 8 Singularity/Apptainer image '
                              'instead of BuildTools.py; use --build-version v-6000')
-    parser.add_argument("--force-build", default=False, action='store_true',
-                        help='With --build-container, also build the packages whose bundle is already at its pin')
+    parser.add_argument("--build-only", nargs='+', default=None, metavar='PACKAGE',
+                        help='With --build-container, build only these packages of the release\'s buildupdates '
+                             '(for a tools tree that is shared and already built)')
     parser.add_argument("--build-bind", action='append', metavar='PATH',
                         help='Directory to bind into the --build-container besides the admin, site-config, tools, build and '
                              'virtual environment directories (may be repeated)')
@@ -736,8 +706,8 @@ def main():
         parser.error('--build-container requires --build-tools')
     if args.build_bind and not args.build_container:
         parser.error('--build-bind requires --build-container')
-    if args.force_build and not args.build_container:
-        parser.error('--force-build requires --build-container')
+    if args.build_only and not args.build_container:
+        parser.error('--build-only requires --build-container')
 
     config_version = args.config
     
@@ -757,7 +727,7 @@ def main():
 
     # The container build runs last, so a container that cannot build must stop the run before it changes anything
     if args.build_tools and args.build_container:
-        um.checkbuildcontainer(args.build_version, args.build_container, args.build_bind)
+        um.checkbuildcontainer(args.build_version, args.build_container, args.build_bind, args.build_only)
 
     # update resources_ro
     if not args.skip_resources:
@@ -787,7 +757,7 @@ def main():
         um.updatedjango()
 
     if args.build_tools:
-        um.buildtools(args.build_version, args.build_container, args.build_bind, args.force_build)
+        um.buildtools(args.build_version, args.build_container, args.build_bind, args.build_only)
 
     if not args.skip_toolvers:
         with warnings.catch_warnings():

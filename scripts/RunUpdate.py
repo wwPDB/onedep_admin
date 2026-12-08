@@ -342,8 +342,7 @@ class UpdateManager(object):
 
     def updatedjango(self):
         """Applies the DepUI Django migrations, which updateschema does not cover."""
-        django = 'DJANGO_SETTINGS_MODULE={} python -m django migrate'.format(
-            os.getenv('DJANGO_SETTINGS_MODULE', 'wwpdb.apps.deposit.settings'))
+        django = 'python -m wwpdb.apps.deposit.manage migrate'
         self.__exec('{} --plan'.format(django))
         if self.__exec('{} --noinput'.format(django)):
             print('ERROR: DepUI migrations failed; stopping')

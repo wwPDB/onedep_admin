@@ -53,7 +53,7 @@ matplotlib==3.7.5 ; python_version < "3.9"
 matplotlib==3.10.9 ; python_version >= "3.9"
 memory-profiler==0.61.0
 mmcif==1.2.1
-mmcif.utils==1.0.0
+mmcif.utils==1.0.1
 mrcfile==1.5.4
 msgpack==1.1.1
 multipledispatch==1.0.0
@@ -135,9 +135,9 @@ wwpdb.apps.ann_tasks_v2==0.46.3
 wwpdb.apps.ccmodule==0.33.7
 wwpdb.apps.chem_ref_data==0.23.6
 wwpdb.apps.chemeditor==0.19.4
-wwpdb.apps.console==0.0.2
+wwpdb.apps.console==0.0.3
 wwpdb.apps.content_ws_server==0.9.3
-wwpdb.apps.deposit==0.70.1
+wwpdb.apps.deposit==0.70.2
 wwpdb.apps.editormodule==0.23.5
 wwpdb.apps.entity_transform==0.21.9
 wwpdb.apps.msgmodule==0.183
@@ -161,7 +161,7 @@ wwpdb.utils.emdb==1.20
 wwpdb.utils.letters==0.20.3
 wwpdb.utils.markdown-wrapper==1.0.2
 wwpdb.utils.message-queue==0.8
-wwpdb.utils.nmr==0.54.1
+wwpdb.utils.nmr==0.54.2
 wwpdb.utils.oe-util==0.10.1
 wwpdb.utils.seqdb-v2==0.15
 wwpdb.utils.session==1.0.1

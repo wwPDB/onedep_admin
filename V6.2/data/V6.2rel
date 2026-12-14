@@ -135,7 +135,7 @@ wwpdb.apps.ann_tasks_v2==0.46.3
 wwpdb.apps.ccmodule==0.33.7
 wwpdb.apps.chem_ref_data==0.23.6
 wwpdb.apps.chemeditor==0.19.4
-wwpdb.apps.console==0.0.3
+wwpdb.apps.console==0.0.4
 wwpdb.apps.content_ws_server==0.9.3
 wwpdb.apps.deposit==0.70.3
 wwpdb.apps.editormodule==0.23.5
